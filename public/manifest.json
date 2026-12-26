@@ -1,0 +1,18 @@
+{
+  "name": "مطاعم ومطابخ المراسيم | AL MARASIM RESTAURANTS",
+  "short_name": "المراسيم",
+  "description": "المنصة الرقمية الفاخرة لمطاعم ومطابخ المراسيم في عدن - خور مكسر والمنصورة",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#FAF7F2",
+  "theme_color": "#3F2312",
+  "lang": "ar",
+  "dir": "rtl",
+  "icons": [
+    {
+      "src": "/assets/aistudio/IMG-20261227-WA0000_4b96e048.jpg",
+      "sizes": "512x512",
+      "type": "image/jpeg"
+    }
+  ]
+}

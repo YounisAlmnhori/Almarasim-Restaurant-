@@ -1,0 +1,6 @@
+{
+  "name": "AL MARASIM RESTAURANTS | مطاعم ومطابخ المراسيم",
+  "description": "المنصة الرقمية الفاخرة لمطاعم ومطابخ المراسيم في عدن - تصفح قائمة الطعام واطلب مباشرة مع توجيه الطلب عبر واتساب لفرعي خور مكسر والمنصورة.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
