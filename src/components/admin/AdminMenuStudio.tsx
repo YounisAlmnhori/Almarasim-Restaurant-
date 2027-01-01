@@ -34,6 +34,7 @@ export function AdminMenuStudio({
     | 'incomplete'
     | 'no_image'
     | 'no_desc'
+    | 'no_translation'
     | 'unpriced'
     | 'no_cat'
     | 'review'
@@ -67,6 +68,8 @@ export function AdminMenuStudio({
     let fieldChecksPassed = 0;
     const totalFieldChecks = total * 5;
 
+    let missingTranslation = 0;
+
     for (const p of products) {
       const okName = Boolean(p.nameAr?.trim() && p.nameEn?.trim());
       const okDesc = Boolean(p.descriptionAr?.trim() && p.descriptionEn?.trim());
@@ -74,6 +77,7 @@ export function AdminMenuStudio({
       const okCat = catMap.has(p.categoryId);
       const okPrice = p.priceYer > 0 && p.priceConfirmed;
 
+      if (!okName || !okDesc) missingTranslation++;
       if (okName) {
         withName++;
         fieldChecksPassed++;
@@ -109,18 +113,40 @@ export function AdminMenuStudio({
       withImage,
       withCategory,
       withApprovedPrice,
+      missingImage: products.length - withImage,
+      missingDesc: products.length - withDesc,
+      missingPrice: products.length - withApprovedPrice,
+      missingTranslation,
       incompleteCount,
       reviewCount,
     };
   }, [products, catMap]);
 
+  const normalizeQ = (s: string) =>
+    (s || '')
+      .toLowerCase()
+      .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+      .replace(/[أإآ]/g, 'ا')
+      .replace(/ة/g, 'ه')
+      .replace(/ى/g, 'ي')
+      .trim();
+
   const filtered = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = normalizeQ(search);
     return products.filter((p) => {
       const missing = getMissingFields(p, catMap, lang);
       if (sourceFilter === 'incomplete' && missing.length === 0) return false;
       if (sourceFilter === 'no_image' && p.imageUrl?.trim()) return false;
       if (sourceFilter === 'no_desc' && p.descriptionAr?.trim() && p.descriptionEn?.trim()) return false;
+      if (
+        sourceFilter === 'no_translation' &&
+        p.nameAr?.trim() &&
+        p.nameEn?.trim() &&
+        p.descriptionAr?.trim() &&
+        p.descriptionEn?.trim()
+      ) {
+        return false;
+      }
       if (sourceFilter === 'unpriced' && p.priceYer > 0 && p.priceConfirmed) return false;
       if (sourceFilter === 'no_cat' && catMap.has(p.categoryId)) return false;
       if (sourceFilter === 'review' && !p.needsReview) return false;
@@ -139,7 +165,7 @@ export function AdminMenuStudio({
       ) {
         return false;
       }
-      if (q && !`${p.nameAr} ${p.nameEn} ${p.sourceNote}`.toLowerCase().includes(q)) {
+      if (q && !normalizeQ(`${p.nameAr} ${p.nameEn} ${p.sourceNote}`).includes(q)) {
         return false;
       }
       return true;
@@ -291,16 +317,51 @@ export function AdminMenuStudio({
         </div>
         <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 pt-1 text-xs">
           {[
-            { label: t(lang, 'الاسم (ع/EN)', 'Bilingual Name'), val: `${completeness.withName}/${completeness.total}` },
-            { label: t(lang, 'الوصف (ع/EN)', 'Description'), val: `${completeness.withDesc}/${completeness.total}` },
-            { label: t(lang, 'التصنيف الصحيح', 'Category'), val: `${completeness.withCategory}/${completeness.total}` },
-            { label: t(lang, 'صورة مستقلة', 'Dedicated Photo'), val: `${completeness.withImage}/${completeness.total}` },
-            { label: t(lang, 'سعر رسمي معتمد', 'Approved Price'), val: `${completeness.withApprovedPrice}/${completeness.total}` },
-          ].map((stat, idx) => (
-            <div key={idx} className="bg-[#FAF7F2] border border-[#E5DAC8] rounded-xl p-3">
+            {
+              key: 'unpriced' as const,
+              label: t(lang, 'بانتظار اعتماد السعر', 'Pending Price Approval'),
+              val: completeness.missingPrice,
+              sub: `${completeness.withApprovedPrice}/${completeness.total} ${t(lang, 'معتمد', 'approved')}`,
+            },
+            {
+              key: 'no_image' as const,
+              label: t(lang, 'بدون صورة مستقلة', 'Missing Photo'),
+              val: completeness.missingImage,
+              sub: `${completeness.withImage}/${completeness.total} ${t(lang, 'مصوّر', 'with photo')}`,
+            },
+            {
+              key: 'no_desc' as const,
+              label: t(lang, 'بدون وصف مكتمل', 'Missing Description'),
+              val: completeness.missingDesc,
+              sub: `${completeness.withDesc}/${completeness.total} ${t(lang, 'مكتمل', 'complete')}`,
+            },
+            {
+              key: 'no_translation' as const,
+              label: t(lang, 'نقص في الترجمة', 'Missing Translation'),
+              val: completeness.missingTranslation,
+              sub: `${completeness.withName}/${completeness.total} ${t(lang, 'مترجم', 'bilingual')}`,
+            },
+            {
+              key: 'incomplete' as const,
+              label: t(lang, 'أصناف غير مكتملة', 'Incomplete Items'),
+              val: completeness.incompleteCount,
+              sub: `${completeness.total} ${t(lang, 'إجمالي الأصناف', 'total items')}`,
+            },
+          ].map((stat) => (
+            <button
+              key={stat.key}
+              type="button"
+              onClick={() => setSourceFilter(stat.key)}
+              className={`text-start border rounded-xl p-3 transition-colors cursor-pointer ${
+                sourceFilter === stat.key
+                  ? 'bg-[#EBB827]/15 border-[#EBB827]'
+                  : 'bg-[#FAF7F2] border-[#E5DAC8] hover:bg-[#F3EDE2]'
+              }`}
+            >
               <div className="text-[#6E4F3D] text-[11px]">{stat.label}</div>
-              <div className="font-bold text-sm text-[#3F2312] tabular-nums mt-0.5">{stat.val}</div>
-            </div>
+              <div className="font-bold text-lg text-[#3F2312] tabular-nums mt-0.5">{stat.val}</div>
+              <div className="text-[10px] text-[#9E7405] tabular-nums">{stat.sub}</div>
+            </button>
           ))}
         </div>
       </div>
@@ -351,9 +412,10 @@ export function AdminMenuStudio({
             {t(lang, `الأصناف التي تحتاج إلى استكمال (${completeness.incompleteCount})`, `Incomplete Items (${completeness.incompleteCount})`)}
           </option>
           <option value="all">{t(lang, `كل الأصناف (${completeness.total})`, `All Items (${completeness.total})`)}</option>
-          <option value="no_image">{t(lang, 'بدون صورة مستقلة', 'Missing Photo')}</option>
-          <option value="no_desc">{t(lang, 'بدون وصف مكتمل', 'Missing Description')}</option>
-          <option value="unpriced">{t(lang, 'بدون سعر رسمي معتمد', 'Pending Price Approval')}</option>
+          <option value="no_image">{t(lang, `بدون صورة مستقلة (${completeness.missingImage})`, `Missing Photo (${completeness.missingImage})`)}</option>
+          <option value="no_desc">{t(lang, `بدون وصف مكتمل (${completeness.missingDesc})`, `Missing Description (${completeness.missingDesc})`)}</option>
+          <option value="no_translation">{t(lang, `نقص في الترجمة (${completeness.missingTranslation})`, `Missing Translation (${completeness.missingTranslation})`)}</option>
+          <option value="unpriced">{t(lang, `بانتظار اعتماد السعر (${completeness.missingPrice})`, `Pending Price Approval (${completeness.missingPrice})`)}</option>
           <option value="no_cat">{t(lang, 'بدون تصنيف', 'Missing Category')}</option>
           <option value="review">{t(lang, `تحتاج مراجعة (${completeness.reviewCount})`, `Needs Review (${completeness.reviewCount})`)}</option>
           <option value="user_menu_photo">{t(lang, 'من صورة المنيو المطبوعة', 'Printed Menu Photo')}</option>

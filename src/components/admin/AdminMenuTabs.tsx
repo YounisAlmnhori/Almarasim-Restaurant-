@@ -1,6 +1,6 @@
-import { useState, type FormEvent } from 'react';
-import { Plus, Trash2, Edit3, Eye, EyeOff } from 'lucide-react';
-import type { CategoryItem, Language, OfferItem, ProductItem } from '../../lib/types.ts';
+import { useMemo, useState, type FormEvent } from 'react';
+import { Plus, Trash2, Edit3, Eye, EyeOff, Search } from 'lucide-react';
+import type { CategoryItem, Language, OfferItem, ProductAddonOption, ProductItem, ProductSizeOption } from '../../lib/types.ts';
 import { t } from '../../lib/i18n.ts';
 import { formatYer } from '../../lib/whatsapp.ts';
 import { authFetch } from '../../lib/firebase.ts';
@@ -19,8 +19,47 @@ export function AdminProductsTab({
   onReload: () => Promise<void>;
 }) {
   const [editing, setEditing] = useState<Partial<ProductItem> | null>(null);
+  const [search, setSearch] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState<number | 'all'>('all');
+  const [sizesDraft, setSizesDraft] = useState<ProductSizeOption[]>([]);
+  const [addonsDraft, setAddonsDraft] = useState<ProductAddonOption[]>([]);
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
+
+  const filteredProducts = useMemo(() => {
+    const norm = (s: string) =>
+      (s || '')
+        .toLowerCase()
+        .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+        .replace(/[أإآ]/g, 'ا')
+        .replace(/ة/g, 'ه')
+        .replace(/ى/g, 'ي')
+        .trim();
+    const q = norm(search);
+    return products.filter((p) => {
+      if (categoryFilter !== 'all' && p.categoryId !== categoryFilter) return false;
+      if (q && !norm(`${p.nameAr} ${p.nameEn} ${p.slug}`).includes(q)) return false;
+      return true;
+    });
+  }, [products, search, categoryFilter]);
+
+  const parseOptionsSafe = (raw?: string): ProductSizeOption[] => {
+    if (!raw) return [];
+    try {
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
+    }
+  };
+
+  const openEdit = (p: ProductItem) => {
+    setMsg('');
+    setErr('');
+    setEditing(p);
+    setSizesDraft(parseOptionsSafe(p.sizesJson));
+    setAddonsDraft(parseOptionsSafe(p.addonsJson));
+  };
 
   const startNew = () => {
     setMsg('');
@@ -48,7 +87,11 @@ export function AdminProductsTab({
       notesEn: '',
       sourceNote: '',
       sortOrder: products.length + 1,
+      sizesJson: '[]',
+      addonsJson: '[]',
     });
+    setSizesDraft([]);
+    setAddonsDraft([]);
   };
 
   const handleSave = async (e: FormEvent) => {
@@ -86,6 +129,8 @@ export function AdminProductsTab({
         notesEn: editing.notesEn || '',
         sourceNote: editing.sourceNote || '',
         sortOrder: Number(editing.sortOrder) || 0,
+        sizesJson: JSON.stringify(sizesDraft.filter((s) => s.labelAr.trim() || s.labelEn.trim())),
+        addonsJson: JSON.stringify(addonsDraft.filter((a) => a.labelAr.trim() || a.labelEn.trim())),
       }),
     });
     const data = await res.json();
@@ -243,19 +288,51 @@ export function AdminProductsTab({
               dir="ltr"
               className="px-3.5 py-2 bg-[#FAF7F2] border border-[#E5DAC8] rounded-lg text-sm"
             />
-            <div className="md:col-span-2 grid grid-cols-1 md:grid-cols-2 gap-4">
-              <input
-                type="text"
-                value={editing.mealTimes || ''}
-                onChange={(e) => setEditing((p) => ({ ...p, mealTimes: e.target.value }))}
-                placeholder={t(
-                  lang,
-                  'أوقات التقديم: breakfast,lunch,dinner',
-                  'Meal times: breakfast,lunch,dinner',
-                )}
-                dir="ltr"
-                className="px-3.5 py-2.5 bg-[#FAF7F2] border border-[#E5DAC8] rounded-lg text-sm"
-              />
+            <div className="md:col-span-2 grid grid-cols-1 md:grid-cols-2 gap-4 items-center">
+              <div className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="font-semibold text-[#3F2312]">
+                  {t(lang, 'أوقات التقديم:', 'Meal times:')}
+                </span>
+                {(['breakfast', 'lunch', 'dinner'] as const).map((mt) => {
+                  const list = (editing.mealTimes || '')
+                    .split(',')
+                    .map((s) => s.trim())
+                    .filter(Boolean);
+                  const active = list.includes(mt);
+                  const label =
+                    mt === 'breakfast'
+                      ? t(lang, 'الإفطار', 'Breakfast')
+                      : mt === 'lunch'
+                      ? t(lang, 'الغداء', 'Lunch')
+                      : t(lang, 'العشاء', 'Dinner');
+                  return (
+                    <button
+                      key={mt}
+                      type="button"
+                      onClick={() => {
+                        const next = active ? list.filter((x) => x !== mt) : [...list, mt];
+                        setEditing((p) => ({ ...p, mealTimes: next.join(',') || 'lunch,dinner' }));
+                      }}
+                      className={`px-3 py-1.5 rounded-lg border font-medium cursor-pointer ${
+                        active
+                          ? 'bg-[#3F2312] border-[#3F2312] text-[#EBB827]'
+                          : 'bg-[#FAF7F2] border-[#E5DAC8] text-[#3F2312]'
+                      }`}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+                <button
+                  type="button"
+                  onClick={() =>
+                    setEditing((p) => ({ ...p, mealTimes: 'breakfast,lunch,dinner' }))
+                  }
+                  className="px-2.5 py-1.5 rounded-lg border border-[#EBB827] text-[#9E7405] hover:bg-[#EBB827]/15 font-semibold cursor-pointer"
+                >
+                  {t(lang, 'طوال اليوم', 'All Day')}
+                </button>
+              </div>
               <input
                 type="text"
                 value={editing.sourceNote || ''}
@@ -263,6 +340,134 @@ export function AdminProductsTab({
                 placeholder={t(lang, 'ملاحظة المصدر (اختياري)', 'Source note (optional)')}
                 className="px-3.5 py-2.5 bg-[#FAF7F2] border border-[#E5DAC8] rounded-lg text-sm"
               />
+            </div>
+
+            {/* Structured Sizes Editor */}
+            <div className="md:col-span-2 bg-[#FAF7F2] border border-[#E5DAC8] rounded-xl p-4 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-[#3F2312]">
+                  {t(lang, 'الأحجام الاختيارية (Sizes)', 'Optional Sizes')}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSizesDraft((prev) => [...prev, { labelAr: '', labelEn: '', priceYer: 0 }])}
+                  className="text-xs font-semibold text-[#9E7405] hover:underline cursor-pointer"
+                >
+                  + {t(lang, 'إضافة حجم', 'Add Size')}
+                </button>
+              </div>
+              {sizesDraft.map((sz, idx) => (
+                <div key={idx} className="grid grid-cols-1 sm:grid-cols-7 gap-2 items-center">
+                  <input
+                    type="text"
+                    placeholder={t(lang, 'الاسم بالعربي', 'Arabic')}
+                    value={sz.labelAr}
+                    onChange={(e) =>
+                      setSizesDraft((prev) =>
+                        prev.map((row, i) => (i === idx ? { ...row, labelAr: e.target.value } : row)),
+                      )
+                    }
+                    className="sm:col-span-2 px-2.5 py-1.5 bg-white border border-[#E5DAC8] rounded text-xs"
+                  />
+                  <input
+                    type="text"
+                    placeholder="English"
+                    dir="ltr"
+                    value={sz.labelEn}
+                    onChange={(e) =>
+                      setSizesDraft((prev) =>
+                        prev.map((row, i) => (i === idx ? { ...row, labelEn: e.target.value } : row)),
+                      )
+                    }
+                    className="sm:col-span-2 px-2.5 py-1.5 bg-white border border-[#E5DAC8] rounded text-xs"
+                  />
+                  <input
+                    type="number"
+                    min={0}
+                    placeholder="+YER"
+                    value={sz.priceYer}
+                    onChange={(e) =>
+                      setSizesDraft((prev) =>
+                        prev.map((row, i) =>
+                          i === idx ? { ...row, priceYer: Math.max(0, Number(e.target.value) || 0) } : row,
+                        ),
+                      )
+                    }
+                    className="sm:col-span-2 px-2.5 py-1.5 bg-white border border-[#E5DAC8] rounded text-xs tabular-nums"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setSizesDraft((prev) => prev.filter((_, i) => i !== idx))}
+                    className="p-1.5 text-rose-700 hover:bg-rose-50 rounded cursor-pointer justify-self-end"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+
+            {/* Structured Add-ons Editor */}
+            <div className="md:col-span-2 bg-[#FAF7F2] border border-[#E5DAC8] rounded-xl p-4 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-bold text-[#3F2312]">
+                  {t(lang, 'الإضافات والصوصات (Add-ons)', 'Optional Add-ons & Extras')}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setAddonsDraft((prev) => [...prev, { labelAr: '', labelEn: '', priceYer: 0 }])}
+                  className="text-xs font-semibold text-[#9E7405] hover:underline cursor-pointer"
+                >
+                  + {t(lang, 'إضافة خيار', 'Add Extra')}
+                </button>
+              </div>
+              {addonsDraft.map((ad, idx) => (
+                <div key={idx} className="grid grid-cols-1 sm:grid-cols-7 gap-2 items-center">
+                  <input
+                    type="text"
+                    placeholder={t(lang, 'الإضافة بالعربي', 'Arabic')}
+                    value={ad.labelAr}
+                    onChange={(e) =>
+                      setAddonsDraft((prev) =>
+                        prev.map((row, i) => (i === idx ? { ...row, labelAr: e.target.value } : row)),
+                      )
+                    }
+                    className="sm:col-span-2 px-2.5 py-1.5 bg-white border border-[#E5DAC8] rounded text-xs"
+                  />
+                  <input
+                    type="text"
+                    placeholder="English"
+                    dir="ltr"
+                    value={ad.labelEn}
+                    onChange={(e) =>
+                      setAddonsDraft((prev) =>
+                        prev.map((row, i) => (i === idx ? { ...row, labelEn: e.target.value } : row)),
+                      )
+                    }
+                    className="sm:col-span-2 px-2.5 py-1.5 bg-white border border-[#E5DAC8] rounded text-xs"
+                  />
+                  <input
+                    type="number"
+                    min={0}
+                    placeholder="+YER"
+                    value={ad.priceYer}
+                    onChange={(e) =>
+                      setAddonsDraft((prev) =>
+                        prev.map((row, i) =>
+                          i === idx ? { ...row, priceYer: Math.max(0, Number(e.target.value) || 0) } : row,
+                        ),
+                      )
+                    }
+                    className="sm:col-span-2 px-2.5 py-1.5 bg-white border border-[#E5DAC8] rounded text-xs tabular-nums"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setAddonsDraft((prev) => prev.filter((_, i) => i !== idx))}
+                    className="p-1.5 text-rose-700 hover:bg-rose-50 rounded cursor-pointer justify-self-end"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
             </div>
           </div>
 
@@ -366,6 +571,37 @@ export function AdminProductsTab({
         </form>
       )}
 
+      {/* Search & Category Filter Bar */}
+      <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center">
+        <div className="relative flex-1">
+          <Search className="w-4 h-4 text-[#6E4F3D] absolute start-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder={t(lang, 'ابحث عن أي صنف بالعربي أو الإنجليزي...', 'Search Arabic or English name...')}
+            className="w-full ps-9 pe-3 py-2 bg-white border border-[#E5DAC8] rounded-lg text-sm"
+          />
+        </div>
+        <select
+          value={categoryFilter}
+          onChange={(e) =>
+            setCategoryFilter(e.target.value === 'all' ? 'all' : Number(e.target.value))
+          }
+          className="px-3 py-2 bg-white border border-[#E5DAC8] rounded-lg text-xs font-semibold text-[#3F2312]"
+        >
+          <option value="all">{t(lang, `جميع الأقسام (${products.length})`, `All Categories (${products.length})`)}</option>
+          {categories.map((c) => (
+            <option key={c.id} value={c.id}>
+              {t(lang, c.nameAr, c.nameEn)}
+            </option>
+          ))}
+        </select>
+        <span className="text-xs text-[#6E4F3D] tabular-nums shrink-0">
+          {filteredProducts.length} {t(lang, 'صنف', 'items')}
+        </span>
+      </div>
+
       <div className="bg-white border border-[#E5DAC8] rounded-2xl overflow-x-auto">
         <table className="w-full text-sm min-w-[680px]">
           <thead className="bg-[#F3EDE2] text-xs text-[#3F2312]">
@@ -378,7 +614,7 @@ export function AdminProductsTab({
             </tr>
           </thead>
           <tbody className="divide-y divide-[#E5DAC8]">
-            {products.map((p) => (
+            {filteredProducts.map((p) => (
               <tr key={p.id} className="hover:bg-[#FAF7F2]">
                 <td className="py-3 px-4">
                   <div className="flex items-center gap-3">
@@ -403,8 +639,21 @@ export function AdminProductsTab({
                 <td className="py-3 px-4 text-xs text-[#6E4F3D]">
                   {t(lang, p.categoryNameAr || '', p.categoryNameEn || '')}
                 </td>
-                <td className="py-3 px-4 font-bold text-[#3F2312] tabular-nums">
-                  {formatYer(p.priceYer, lang)}
+                <td className="py-3 px-4 tabular-nums">
+                  {p.priceYer > 0 && p.priceConfirmed ? (
+                    <span className="font-bold text-emerald-800">{formatYer(p.priceYer, lang)}</span>
+                  ) : p.suggestedPriceYer > 0 ? (
+                    <div className="text-xs">
+                      <span className="font-semibold text-amber-800">
+                        {t(lang, 'مقترح:', 'Proposed:')} {formatYer(p.suggestedPriceYer, lang)}
+                      </span>
+                      <div className="text-[10px] text-[#6E4F3D]">
+                        {t(lang, 'بانتظار الاعتماد', 'Awaiting approval')}
+                      </div>
+                    </div>
+                  ) : (
+                    <span className="text-xs text-[#6E4F3D]">{t(lang, 'غير مسعّر', 'Unpriced')}</span>
+                  )}
                 </td>
                 <td className="py-3 px-4 text-xs">
                   <span className={p.isAvailable ? 'text-emerald-800' : 'text-rose-800'}>
@@ -429,7 +678,7 @@ export function AdminProductsTab({
                     </button>
                     <button
                       type="button"
-                      onClick={() => setEditing(p)}
+                      onClick={() => openEdit(p)}
                       className="p-1.5 text-[#3F2312] hover:text-[#9E7405] rounded cursor-pointer"
                     >
                       <Edit3 className="w-4 h-4" />

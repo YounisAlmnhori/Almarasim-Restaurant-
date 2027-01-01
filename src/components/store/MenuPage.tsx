@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Search,
@@ -48,6 +48,17 @@ function hasMealTime(product: ProductItem, meal: MealTime | 'all'): boolean {
     .includes(meal);
 }
 
+function normalizeSearchText(input: string): string {
+  return (input || '')
+    .toLowerCase()
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, '') // strip Arabic diacritics & tatweel
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/ى/g, 'ي')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 export function isOrderableProduct(p: ProductItem): boolean {
   return p.isAvailable && p.priceYer > 0 && p.priceConfirmed;
 }
@@ -63,8 +74,8 @@ export function renderPriceMeta(p: ProductItem, lang: Language) {
   if (p.suggestedPriceYer > 0) {
     return {
       approved: false,
-      label: `${t(lang, 'سعر مقترح:', 'Suggested:')} ${formatYer(p.suggestedPriceYer, lang)}`,
-      sub: t(lang, 'بانتظار اعتماد الإدارة', 'Pending admin approval'),
+      label: `${t(lang, 'سعر مقترح:', 'Proposed:')} ${formatYer(p.suggestedPriceYer, lang)}`,
+      sub: t(lang, 'مقترح – بانتظار اعتماد الإدارة', 'Proposed – Awaiting Admin Approval'),
     };
   }
   return {
@@ -72,6 +83,29 @@ export function renderPriceMeta(p: ProductItem, lang: Language) {
     label: t(lang, 'بانتظار اعتماد السعر', 'Pending price approval'),
     sub: t(lang, 'لم يُعتمد السعر الرسمي بعد', 'Official price awaiting confirmation'),
   };
+}
+
+function isAllDayProduct(p: ProductItem): boolean {
+  const parts = (p.mealTimes || '')
+    .split(',')
+    .map((s) => s.trim().toLowerCase());
+  return parts.includes('breakfast') && parts.includes('lunch') && parts.includes('dinner');
+}
+
+function parseJsonOptions(raw?: string): Array<{ labelAr: string; labelEn: string; priceYer: number }> {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item) =>
+        item &&
+        typeof item === 'object' &&
+        (typeof item.labelAr === 'string' || typeof item.labelEn === 'string'),
+    );
+  } catch {
+    return [];
+  }
 }
 
 export function MenuPage({
@@ -87,6 +121,24 @@ export function MenuPage({
   const [mealTime, setMealTime] = useState<MealTime | 'all'>('all');
   const [onlyFeatured, setOnlyFeatured] = useState(false);
   const [onlyApproved, setOnlyApproved] = useState(false);
+  const contentStartRef = useRef<HTMLDivElement | null>(null);
+  const hasMountedRef = useRef(false);
+
+  const scrollToMenuContent = () => {
+    window.requestAnimationFrame(() => {
+      window.setTimeout(() => {
+        const el = contentStartRef.current;
+        if (!el) return;
+        const headerEl = document.querySelector('header');
+        const headerHeight = headerEl ? headerEl.getBoundingClientRect().height : 80;
+        const targetTop = Math.max(
+          0,
+          el.getBoundingClientRect().top + window.scrollY - headerHeight - 16,
+        );
+        window.scrollTo({ top: targetTop, behavior: 'smooth' });
+      }, 30);
+    });
+  };
 
   // Deduplicate categories defensively by ID and exclude any empty category when browsing
   const uniqueCategories = useMemo(() => {
@@ -98,14 +150,21 @@ export function MenuPage({
     });
   }, [categories]);
 
-  // Apply secondary toggles & search once so every row count stays accurately synchronized
+  const categoryMap = useMemo(
+    () => new Map(uniqueCategories.map((c) => [c.id, c])),
+    [uniqueCategories],
+  );
+
+  // Apply secondary toggles & normalized Arabic/English search once so every row count stays synchronized
   const baseMatchingProducts = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = normalizeSearchText(search);
     return products.filter((p) => {
       if (onlyFeatured && !p.isFeatured && !p.isPopular) return false;
       if (onlyApproved && !(p.priceYer > 0 && p.priceConfirmed)) return false;
       if (q) {
-        const hay = `${p.nameAr} ${p.nameEn} ${p.descriptionAr} ${p.descriptionEn}`.toLowerCase();
+        const hay = normalizeSearchText(
+          `${p.nameAr} ${p.nameEn} ${p.descriptionAr} ${p.descriptionEn} ${p.categoryNameAr || ''} ${p.categoryNameEn || ''}`,
+        );
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -180,7 +239,37 @@ export function MenuPage({
     setSearch('');
     setOnlyFeatured(false);
     setOnlyApproved(false);
+    scrollToMenuContent();
   };
+
+  // Scroll smoothly to the selected category showcase when navigating from another page with a preset category
+  useEffect(() => {
+    if (!hasMountedRef.current) {
+      hasMountedRef.current = true;
+      if (selectedCategoryId !== 'all') {
+        scrollToMenuContent();
+      }
+      return;
+    }
+    if (selectedCategoryId !== 'all') {
+      scrollToMenuContent();
+    }
+  }, [selectedCategoryId]);
+
+  const handleMealSelect = (nextMeal: MealTime | 'all') => {
+    setMealTime(nextMeal);
+    scrollToMenuContent();
+  };
+
+  const handleCategorySelect = (id: number | 'all') => {
+    onSelectCategory(id);
+    scrollToMenuContent();
+  };
+
+  const activeParentCategory =
+    activeCategory && activeCategory.parentCategoryId
+      ? categoryMap.get(activeCategory.parentCategoryId) ?? null
+      : null;
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 md:py-16 space-y-8">
@@ -237,7 +326,7 @@ export function MenuPage({
                 <button
                   key={mt.id}
                   type="button"
-                  onClick={() => setMealTime(mt.id)}
+                  onClick={() => handleMealSelect(mt.id)}
                   className={`flex items-center gap-1.5 px-3.5 sm:px-4 py-2 text-xs sm:text-sm font-semibold rounded-lg whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                     active
                       ? 'bg-[#3F2312] text-[#EBB827] shadow-sm'
@@ -267,7 +356,7 @@ export function MenuPage({
           <div className="flex items-center gap-2 overflow-x-auto sm:flex-wrap pb-1 sm:pb-0 max-w-full">
             <button
               type="button"
-              onClick={() => onSelectCategory('all')}
+              onClick={() => handleCategorySelect('all')}
               className={`px-3.5 py-2 text-xs font-medium rounded-lg whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                 effectiveCategoryId === 'all'
                   ? 'bg-[#EBB827] text-[#24140B] font-bold shadow-sm'
@@ -283,7 +372,7 @@ export function MenuPage({
                 <button
                   key={cat.id}
                   type="button"
-                  onClick={() => onSelectCategory(cat.id)}
+                  onClick={() => handleCategorySelect(cat.id)}
                   className={`px-3.5 py-2 text-xs font-medium rounded-lg whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                     isSelected
                       ? 'bg-[#EBB827] text-[#24140B] font-bold shadow-sm'
@@ -301,65 +390,103 @@ export function MenuPage({
         </div>
       </div>
 
-      {/* Selected Section Heading & Secondary Toggles */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-1">
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-          <h2 className="font-display text-2xl font-bold text-[#3F2312]">
-            {activeCategory
-              ? t(lang, activeCategory.nameAr, activeCategory.nameEn)
-              : t(lang, activeMealObj.ar, activeMealObj.en)}
-          </h2>
-          {activeCategory && mealTime !== 'all' && (
-            <span className="text-xs font-semibold text-[#9E7405]">
-              · {t(lang, activeMealObj.ar, activeMealObj.en)}
+      {/* Anchor target for smooth category navigation scroll */}
+      <div ref={contentStartRef} id="menu-category-content" className="scroll-mt-24 space-y-5">
+        {/* Selected Category Showcase Card (Image + Title + Description) */}
+        {activeCategory && (
+          <div className="bg-white border border-[#E5DAC8] rounded-2xl overflow-hidden flex flex-col sm:flex-row items-stretch shadow-sm">
+            {activeCategory.imageUrl && (
+              <div className="sm:w-52 aspect-[16/10] sm:aspect-auto bg-[#24140B] shrink-0 overflow-hidden">
+                <SmartImage
+                  src={activeCategory.imageUrl}
+                  alt={t(lang, activeCategory.nameAr, activeCategory.nameEn)}
+                  fallbackTitle={t(lang, activeCategory.nameAr, activeCategory.nameEn)}
+                  categoryHint={`${activeCategory.nameAr} ${activeCategory.nameEn}`}
+                  className="w-full h-full object-cover"
+                />
+              </div>
+            )}
+            <div className="p-5 flex-1 flex flex-col justify-center space-y-1.5">
+              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-semibold text-[#9E7405]">
+                {activeParentCategory && (
+                  <>
+                    <span>{t(lang, activeParentCategory.nameAr, activeParentCategory.nameEn)}</span>
+                    <span>/</span>
+                  </>
+                )}
+                <span>{t(lang, activeMealObj.ar, activeMealObj.en)}</span>
+                <span>·</span>
+                <span className="tabular-nums text-[#6E4F3D]">
+                  {filtered.length} {t(lang, 'صنف', 'items')}
+                </span>
+              </div>
+              <h2 className="font-display text-2xl sm:text-3xl font-bold text-[#3F2312]">
+                {t(lang, activeCategory.nameAr, activeCategory.nameEn)}
+              </h2>
+              {(activeCategory.descriptionAr || activeCategory.descriptionEn) && (
+                <p className="text-sm text-[#6E4F3D] leading-relaxed max-w-2xl">
+                  {t(lang, activeCategory.descriptionAr, activeCategory.descriptionEn)}
+                </p>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Selected Section Heading & Secondary Toggles */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-1">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            {!activeCategory && (
+              <h2 className="font-display text-2xl font-bold text-[#3F2312]">
+                {t(lang, activeMealObj.ar, activeMealObj.en)}
+              </h2>
+            )}
+            <span className="text-xs text-[#6E4F3D] tabular-nums">
+              ({filtered.length} {t(lang, 'صنف', 'items')})
             </span>
-          )}
-          <span className="text-xs text-[#6E4F3D] tabular-nums">
-            ({filtered.length} {t(lang, 'صنف', 'items')})
-          </span>
-          {hasActiveFilters && (
-            <button
-              type="button"
-              onClick={resetAll}
-              className="inline-flex items-center gap-1 text-xs font-semibold text-[#9E7405] hover:underline cursor-pointer"
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={resetAll}
+                className="inline-flex items-center gap-1 text-xs font-semibold text-[#9E7405] hover:underline cursor-pointer"
+              >
+                <RotateCcw className="w-3 h-3" />
+                <span>{t(lang, 'عرض كل الأصناف', 'Show All Items')}</span>
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-4 text-xs text-[#6E4F3D]">
+            <label className="flex items-center gap-1.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={onlyFeatured}
+                onChange={(e) => setOnlyFeatured(e.target.checked)}
+                className="accent-[#3F2312]"
+              />
+              <span>{t(lang, 'المميزة فقط', 'Featured only')}</span>
+            </label>
+            <label className="flex items-center gap-1.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={onlyApproved}
+                onChange={(e) => setOnlyApproved(e.target.checked)}
+                className="accent-[#3F2312]"
+              />
+              <span>{t(lang, 'المعتمدة للطلب فقط', 'Orderable (approved price)')}</span>
+            </label>
+          </div>
+        </div>
+
+        {/* Smooth Animated Product Grid (min-height prevents footer jumping into view) */}
+        <div className="min-h-[55vh]">
+          <AnimatePresence mode="wait">
+            <motion.div
+              key={`${mealTime}-${effectiveCategoryId}-${onlyFeatured}-${onlyApproved}-${normalizeSearchText(search)}`}
+              initial={{ opacity: 0, y: 10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
             >
-              <RotateCcw className="w-3 h-3" />
-              <span>{t(lang, 'عرض كل الأصناف', 'Show All Items')}</span>
-            </button>
-          )}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-4 text-xs text-[#6E4F3D]">
-          <label className="flex items-center gap-1.5 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={onlyFeatured}
-              onChange={(e) => setOnlyFeatured(e.target.checked)}
-              className="accent-[#3F2312]"
-            />
-            <span>{t(lang, 'المميزة فقط', 'Featured only')}</span>
-          </label>
-          <label className="flex items-center gap-1.5 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={onlyApproved}
-              onChange={(e) => setOnlyApproved(e.target.checked)}
-              className="accent-[#3F2312]"
-            />
-            <span>{t(lang, 'المعتمدة للطلب فقط', 'Orderable (approved price)')}</span>
-          </label>
-        </div>
-      </div>
-
-      {/* Smooth Animated Product Grid */}
-      <AnimatePresence mode="wait">
-        <motion.div
-          key={`${mealTime}-${effectiveCategoryId}-${onlyFeatured}-${onlyApproved}-${search.trim()}`}
-          initial={{ opacity: 0, y: 10 }}
-          animate={{ opacity: 1, y: 0 }}
-          exit={{ opacity: 0, y: -6 }}
-          transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-        >
           {filtered.length === 0 ? (
             <div className="bg-white border border-[#E5DAC8] rounded-2xl p-14 text-center space-y-3">
               <UtensilsCrossed className="w-10 h-10 text-[#9E7405] mx-auto" strokeWidth={1.5} />
@@ -414,6 +541,12 @@ export function MenuPage({
                     <div className="p-5 flex-1 flex flex-col">
                       <div className="text-xs text-[#6E4F3D] mb-1.5 flex flex-wrap items-center gap-x-1.5">
                         <span>{t(lang, product.categoryNameAr || '', product.categoryNameEn || '')}</span>
+                        {isAllDayProduct(product) && (
+                          <>
+                            <span>·</span>
+                            <span className="text-[#6E4F3D] font-medium">{t(lang, 'طوال اليوم', 'All Day')}</span>
+                          </>
+                        )}
                         {product.isNew && (
                           <>
                             <span>·</span>
@@ -484,6 +617,8 @@ export function MenuPage({
           )}
         </motion.div>
       </AnimatePresence>
+      </div>
+      </div>
     </div>
   );
 }
@@ -515,9 +650,18 @@ export function CategoriesPage({
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-        {categories.map((cat) => {
-          const count = products.filter((p) => p.categoryId === cat.id).length;
-          return (
+        {categories
+          .map((cat) => {
+            const childIds = new Set(
+              categories.filter((c) => c.parentCategoryId === cat.id).map((c) => c.id),
+            );
+            const count = products.filter(
+              (p) => p.categoryId === cat.id || childIds.has(p.categoryId),
+            ).length;
+            return { cat, count };
+          })
+          .filter(({ count }) => count > 0)
+          .map(({ cat, count }) => (
             <button
               key={cat.id}
               type="button"
@@ -548,8 +692,7 @@ export function CategoriesPage({
                 </p>
               </div>
             </button>
-          );
-        })}
+          ))}
       </div>
     </div>
   );
@@ -572,6 +715,8 @@ export function FoodDetailsPage({
 }: FoodDetailsPageProps) {
   const [qty, setQty] = useState(1);
   const [note, setNote] = useState('');
+  const [selectedSizeIdx, setSelectedSizeIdx] = useState(0);
+  const [selectedAddons, setSelectedAddons] = useState<number[]>([]);
   const BackIcon = lang === 'ar' ? ArrowRight : ArrowLeft;
 
   if (!product) {
@@ -593,6 +738,30 @@ export function FoodDetailsPage({
 
   const priceInfo = renderPriceMeta(product, lang);
   const canOrder = isOrderableProduct(product);
+  const sizeOptions = parseJsonOptions(product.sizesJson);
+  const addonOptions = parseJsonOptions(product.addonsJson);
+  const chosenSize = sizeOptions[selectedSizeIdx];
+  const toggleAddon = (idx: number) =>
+    setSelectedAddons((prev) =>
+      prev.includes(idx) ? prev.filter((i) => i !== idx) : [...prev, idx],
+    );
+  const buildCombinedNote = () => {
+    const parts: string[] = [];
+    if (chosenSize) {
+      parts.push(`${t(lang, 'الحجم', 'Size')}: ${t(lang, chosenSize.labelAr, chosenSize.labelEn)}`);
+    }
+    if (selectedAddons.length > 0) {
+      const labels = selectedAddons
+        .map((i) => addonOptions[i])
+        .filter(Boolean)
+        .map((a) => t(lang, a.labelAr, a.labelEn));
+      if (labels.length > 0) {
+        parts.push(`${t(lang, 'إضافات', 'Add-ons')}: ${labels.join('، ')}`);
+      }
+    }
+    if (note.trim()) parts.push(note.trim());
+    return parts.join(' | ');
+  };
 
   return (
     <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 space-y-16">
@@ -619,6 +788,12 @@ export function FoodDetailsPage({
         <div className="bg-white border border-[#E5DAC8] rounded-2xl p-6 sm:p-8 space-y-6">
           <div className="text-xs text-[#6E4F3D]">
             <span>{t(lang, product.categoryNameAr || '', product.categoryNameEn || '')}</span>
+            {isAllDayProduct(product) && (
+              <>
+                <span className="mx-1.5">·</span>
+                <span>{t(lang, 'طوال اليوم', 'All Day')}</span>
+              </>
+            )}
             {product.prepTimeMinutes > 0 && (
               <>
                 <span className="mx-1.5">·</span>
@@ -644,8 +819,8 @@ export function FoodDetailsPage({
               <div className="text-xs font-normal text-amber-800">
                 {t(
                   lang,
-                  'السعر قيد اعتماد إدارة المطعم — لا يمكن إتمام الطلب بهذا السعر قبل الاعتماد الرسمي.',
-                  'Official price pending management approval — online ordering is locked until confirmed.',
+                  'السعر مقترح وقيد اعتماد إدارة المطعم — لا يمكن إتمام الطلب بهذا السعر قبل الاعتماد الرسمي.',
+                  'Proposed price pending management approval — online ordering is locked until confirmed.',
                 )}
               </div>
             </div>
@@ -654,6 +829,73 @@ export function FoodDetailsPage({
           <p className="text-base text-[#6E4F3D] leading-relaxed">
             {t(lang, product.descriptionAr, product.descriptionEn)}
           </p>
+
+          {sizeOptions.length > 0 && (
+            <div className="space-y-2">
+              <div className="text-sm font-semibold text-[#3F2312]">
+                {t(lang, 'الأحجام المتوفرة', 'Available Sizes')}
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {sizeOptions.map((sz, idx) => (
+                  <button
+                    key={idx}
+                    type="button"
+                    onClick={() => setSelectedSizeIdx(idx)}
+                    className={`px-3.5 py-2 rounded-lg text-xs font-semibold border transition-colors cursor-pointer ${
+                      selectedSizeIdx === idx
+                        ? 'bg-[#3F2312] border-[#3F2312] text-[#EBB827]'
+                        : 'bg-[#FAF7F2] border-[#E5DAC8] text-[#3F2312] hover:bg-[#F3EDE2]'
+                    }`}
+                  >
+                    {t(lang, sz.labelAr, sz.labelEn)}
+                    {sz.priceYer > 0 && (
+                      <span className="ms-1.5 tabular-nums opacity-85">
+                        (+{formatYer(sz.priceYer, lang)})
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {addonOptions.length > 0 && (
+            <div className="space-y-2">
+              <div className="text-sm font-semibold text-[#3F2312]">
+                {t(lang, 'الإضافات الاختيارية', 'Optional Add-ons')}
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {addonOptions.map((ad, idx) => {
+                  const active = selectedAddons.includes(idx);
+                  return (
+                    <label
+                      key={idx}
+                      className={`flex items-center justify-between gap-2 px-3 py-2 rounded-lg border text-xs cursor-pointer transition-colors ${
+                        active
+                          ? 'bg-[#FAF7F2] border-[#EBB827] text-[#3F2312] font-semibold'
+                          : 'bg-white border-[#E5DAC8] text-[#6E4F3D] hover:bg-[#FAF7F2]'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={active}
+                          onChange={() => toggleAddon(idx)}
+                          className="accent-[#3F2312]"
+                        />
+                        {t(lang, ad.labelAr, ad.labelEn)}
+                      </span>
+                      {ad.priceYer > 0 && (
+                        <span className="tabular-nums text-[#9E7405]">
+                          +{formatYer(ad.priceYer, lang)}
+                        </span>
+                      )}
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {(product.notesAr || product.notesEn) && (
             <div className="text-xs text-[#6E4F3D] bg-[#FAF7F2] border border-[#E5DAC8] rounded-lg px-4 py-3">
@@ -697,9 +939,10 @@ export function FoodDetailsPage({
                 <button
                   type="button"
                   onClick={() => {
-                    onAddToCart(product, qty, note);
+                    onAddToCart(product, qty, buildCombinedNote());
                     setQty(1);
                     setNote('');
+                    setSelectedAddons([]);
                   }}
                   className="flex-1 py-3 px-6 bg-[#EBB827] hover:bg-[#D4A115] text-[#24140B] font-bold text-sm rounded-lg transition-colors cursor-pointer tabular-nums"
                 >
